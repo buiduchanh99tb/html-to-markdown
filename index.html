@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>HTML Transformer — Markdown & JSON</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="shortcut icon" href="https://cdn-icons-png.flaticon.com/512/7515/7515562.png">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        fontFamily: {
+          mono: ['"JetBrains Mono"', 'monospace'],
+          sans: ['"Inter"', 'sans-serif'],
+        }
+      }
+    }
+  }
+</script>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    height: 100vh; width: 100vw;
+    overflow: hidden;
+    background: #f8fafc; /* slate-50 */
+    color: #0f172a; /* slate-900 */
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Custom scrollbar mượt mà */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+  textarea, pre, code {
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  /* Toast Animation */
+  @keyframes slide-up {
+    0% { opacity: 0; transform: translate(-50%, 10px); }
+    15%, 85% { opacity: 1; transform: translate(-50%, 0); }
+    100% { opacity: 0; transform: translate(-50%, -10px); }
+  }
+  .toast { animation: slide-up 2.4s ease forwards; }
+
+  /* Code Output Styling */
+  .code-output {
+    counter-reset: line;
+    color: #334155;
+    min-width: 100%;
+    display: inline-block;
+  }
+  .code-output > div {
+    padding: 0 16px;
+    position: relative;
+    white-space: pre;
+  }
+  .code-output > div:hover { background: #f1f5f9; }
+  .code-output > div::before {
+    counter-increment: line;
+    content: counter(line);
+    display: inline-block;
+    width: 32px;
+    margin-right: 16px;
+    color: #94a3b8;
+    text-align: right;
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* JSON Syntax Highlighting */
+  .tok-key { color: #7c3aed; font-weight: 500; }
+  .tok-str { color: #059669; }
+  .tok-num { color: #ea580c; }
+  .tok-bool { color: #dc2626; font-weight: 500; }
+  .tok-null { color: #64748b; font-weight: 500; }
+  .tok-punc { color: #94a3b8; }
+
+  /* MD Syntax Highlighting */
+  .md-h { color: #2563eb; font-weight: 600; }
+  .md-bold { color: #0f172a; font-weight: 700; }
+  .md-italic { color: #475569; font-style: italic; }
+  .md-link { color: #2563eb; text-decoration: underline; text-underline-offset: 2px; }
+  .md-code { color: #dc2626; background: #fee2e2; padding: 2px 4px; border-radius: 4px; }
+  .md-list { color: #7c3aed; font-weight: 500; }
+  .md-quote { color: #64748b; font-style: italic; border-left: 2px solid #cbd5e1; padding-left: 8px; margin-left: 4px; }
+</style>
+</head>
+<body>
+
+<main id="app" class="h-full w-full"></main>
+
+<!-- React + Babel -->
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<script type="text/babel">
+const { useState, useEffect, useMemo, useCallback } = React;
+
+/* ============================================================
+   HTML → MARKDOWN CONVERTER (Đã tối ưu dọn dẹp khoảng trắng)
+   ============================================================ */
+function htmlToMarkdown(html) {
+  if (!html || !html.trim()) return '';
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(`<div id="__root__">${html}</div>`, 'text/html');
+  const root = doc.getElementById('__root__');
+  if (!root) return '';
+
+  function walk(node, ctx = {}) {
+    let out = '';
+    node.childNodes.forEach(child => {
+      // 1. Xử lý Text Node
+      if (child.nodeType === Node.TEXT_NODE) {
+        if (ctx.preserve) {
+          out += child.textContent; // Giữ nguyên khoảng trắng nếu trong thẻ pre/code
+        } else {
+          out += child.textContent.replace(/\s+/g, ' '); // Gom dấu cách thừa thành 1
+        }
+        return;
+      }
+      
+      if (child.nodeType !== Node.ELEMENT_NODE) return;
+
+      const tag = child.tagName.toLowerCase();
+      // Truyền cờ preserve xuống thẻ con nếu đang ở trong <pre>
+      const innerCtx = { ...ctx, preserve: ctx.preserve || tag === 'pre' };
+      const inner = () => walk(child, innerCtx);
+
+      switch (tag) {
+        case 'h1': out += '\n\n# ' + inner().trim() + '\n\n'; break;
+        case 'h2': out += '\n\n## ' + inner().trim() + '\n\n'; break;
+        case 'h3': out += '\n\n### ' + inner().trim() + '\n\n'; break;
+        case 'h4': out += '\n\n#### ' + inner().trim() + '\n\n'; break;
+        case 'h5': out += '\n\n##### ' + inner().trim() + '\n\n'; break;
+        case 'h6': out += '\n\n###### ' + inner().trim() + '\n\n'; break;
+        case 'p': out += '\n\n' + inner().trim() + '\n\n'; break;
+        case 'br': out += '  \n'; break;
+        case 'hr': out += '\n\n---\n\n'; break;
+        case 'strong': case 'b': out += '**' + inner().trim() + '**'; break;
+        case 'em': case 'i': out += '*' + inner().trim() + '*'; break;
+        case 'del': case 's': case 'strike': out += '~~' + inner().trim() + '~~'; break;
+        case 'code':
+          if (ctx.preserve) { out += child.textContent; }
+          else { out += '`' + child.textContent.trim() + '`'; }
+          break;
+        case 'pre': {
+          const codeEl = child.querySelector('code');
+          const lang = codeEl?.className?.match(/language-(\w+)/)?.[1] || '';
+          const text = (codeEl ? codeEl.textContent : child.textContent);
+          out += '\n\n```' + lang + '\n' + text.replace(/\n+$/, '') + '\n```\n\n';
+          break;
+        }
+        case 'a': {
+          const href = child.getAttribute('href') || '';
+          const title = child.getAttribute('title');
+          out += `[${inner().trim() || href}](${href}${title ? ` "${title}"` : ''})`;
+          break;
+        }
+        case 'img': {
+          const src = child.getAttribute('src') || '';
+          const alt = child.getAttribute('alt') || '';
+          const title = child.getAttribute('title');
+          out += `![${alt}](${src}${title ? ` "${title}"` : ''})`;
+          break;
+        }
+        case 'ul': {
+          let li = '';
+          child.querySelectorAll(':scope > li').forEach(item => {
+            li += '\n- ' + walk(item, ctx).trim().replace(/\n/g, '\n  ');
+          });
+          out += '\n' + li + '\n\n';
+          break;
+        }
+        case 'ol': {
+          let li = ''; let i = 1;
+          child.querySelectorAll(':scope > li').forEach(item => {
+            li += `\n${i}. ` + walk(item, ctx).trim().replace(/\n/g, '\n   '); i++;
+          });
+          out += '\n' + li + '\n\n';
+          break;
+        }
+        case 'li': out += inner(); break;
+        case 'blockquote': {
+          out += '\n\n' + inner().trim().split('\n').map(l => '> ' + l).join('\n') + '\n\n';
+          break;
+        }
+        case 'table': {
+          const rows = child.querySelectorAll('tr');
+          if (!rows.length) break;
+          let md = '\n\n';
+          rows.forEach((row, ri) => {
+            const cells = row.querySelectorAll('th, td');
+            md += '| ' + Array.from(cells).map(c => walk(c, ctx).trim().replace(/\n/g, ' ').replace(/\|/g, '\\|')).join(' | ') + ' |\n';
+            if (ri === 0) md += '| ' + Array.from(cells).map(() => '---').join(' | ') + ' |\n';
+          });
+          out += md + '\n\n';
+          break;
+        }
+        case 'script': case 'style': case 'noscript': break; // Bỏ qua script/style
+        case 'div': case 'section': case 'article': case 'main': case 'header': case 'footer': case 'nav': case 'aside':
+          out += '\n\n' + inner() + '\n\n'; break;
+        default: out += inner();
+      }
+    });
+    return out;
+  }
+
+  let md = walk(root);
+
+  // --- BỘ LỌC DỌN DẸP KHOẢNG TRẮNG CHUẨN ---
+  // Xóa các dòng chỉ chứa khoảng trắng/tab do HTML thụt lề
+  md = md.replace(/^[ \t]+$/gm, '');
+  // Gom các dòng enter thừa (từ 3 dấu enter trở lên) về thành 2 dấu enter
+  md = md.replace(/\n{3,}/g, '\n\n');
+  
+  return md.trim();
+}
+
+/* ============================================================
+   HTML → JSON CONVERTER
+   ============================================================ */
+function htmlToJson(html) {
+  if (!html || !html.trim()) return '';
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(`<div id="__root__">${html}</div>`, 'text/html');
+  const root = doc.getElementById('__root__');
+  if (!root) return '';
+
+  function nodeToObj(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const t = node.textContent;
+      if (!t.trim()) return null;
+      return { type: 'text', content: t };
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+    const attrs = {};
+    Array.from(node.attributes).forEach(a => { attrs[a.name] = a.value; });
+
+    const children = [];
+    node.childNodes.forEach(c => {
+      const obj = nodeToObj(c);
+      if (obj !== null) children.push(obj);
+    });
+
+    const result = { type: 'element', tag: node.tagName.toLowerCase() };
+    if (Object.keys(attrs).length) result.attributes = attrs;
+    if (children.length) result.children = children;
+    return result;
+  }
+
+  const children = [];
+  root.childNodes.forEach(c => {
+    const obj = nodeToObj(c);
+    if (obj !== null) children.push(obj);
+  });
+  return JSON.stringify(children.length === 1 ? children[0] : { type: 'fragment', children }, null, 2);
+}
+
+/* ============================================================
+   SYNTAX HIGHLIGHTING (Giữ nguyên chuẩn hiển thị)
+   ============================================================ */
+function highlightJSON(code) {
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let out = esc(code);
+  out = out.replace(/("(?:\\.|[^"\\])*")(\s*:)/g, '<span class="tok-key">$1</span>$2');
+  out = out.replace(/("(?:\\.|[^"\\])*")(?!\s*:)/g, '<span class="tok-str">$1</span>');
+  out = out.replace(/\b(true|false)\b/g, '<span class="tok-bool">$1</span>');
+  out = out.replace(/\b(null)\b/g, '<span class="tok-null">$1</span>');
+  out = out.replace(/\b(-?\d+\.?\d*)\b/g, '<span class="tok-num">$1</span>');
+  out = out.replace(/([{}\[\],])/g, '<span class="tok-punc">$1</span>');
+  return out;
+}
+
+function highlightMarkdown(code) {
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return esc(code).split('\n').map(line => {
+    if (/^#{1,6}\s/.test(line)) return `<span class="md-h">${line}</span>`;
+    if (/^>\s/.test(line)) return `<span class="md-quote">${line}</span>`;
+    if (/^[-*+]\s/.test(line) || /^\d+\.\s/.test(line)) {
+      const m = line.match(/^(\s*)([-*+]|\d+\.)(\s.*)$/);
+      if (m) return `${m[1]}<span class="md-list">${m[2]}</span>${m[3]}`;
+    }
+    if (/^---+$/.test(line)) return `<span class="md-h">${line}</span>`;
+    let l = line;
+    l = l.replace(/(`[^`]+`)/g, '<span class="md-code">$1</span>');
+    l = l.replace(/(\*\*[^*]+\*\*)/g, '<span class="md-bold">$1</span>');
+    l = l.replace(/(\*[^*]+\*)/g, '<span class="md-italic">$1</span>');
+    l = l.replace(/(\[[^\]]+\]\([^)]+\))/g, '<span class="md-link">$1</span>');
+    return l;
+  }).join('\n');
+}
+
+/* ============================================================
+   UI COMPONENTS & APP MAIN
+   ============================================================ */
+function Toast({ message, show }) {
+  if (!show) return null;
+  return (
+    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 toast">
+      <div className="bg-slate-800 text-white px-4 py-2.5 rounded-lg shadow-xl text-sm flex items-center gap-3 font-medium">
+        <span className="w-2 h-2 bg-green-400 rounded-full"></span>
+        {message}
+      </div>
+    </div>
+  );
+}
+
+const SAMPLE_HTML = `<article>
+  <h1>The Quiet Architecture of Tools</h1>
+  <p>Good tools <strong>disappear</strong> into the work. They don't ask for attention — they <em>give</em> it back.</p>
+  <h2>Three principles</h2>
+  <ul>
+    <li>Convert without asking</li>
+    <li>Show what matters</li>
+    <li>Get out of the way</li>
+  </ul>
+  <blockquote>Design is how it works, not how it looks. — Steve Jobs</blockquote>
+  <p>Read more on <a href="https://example.com">the journal</a>.</p>
+  <pre><code class="language-js">const x = 1;
+console.log(x);</code></pre>
+</article>`;
+
+function App() {
+  const [input, setInput] = useState(SAMPLE_HTML);
+  const [format, setFormat] = useState('markdown');
+  const [toast, setToast] = useState({ show: false, message: '' });
+
+  const output = useMemo(() => {
+    try {
+      return format === 'markdown' ? htmlToMarkdown(input) : htmlToJson(input);
+    } catch (e) {
+      return `// Conversion error\n// ${e.message}`;
+    }
+  }, [input, format]);
+
+  const showToast = useCallback((message) => {
+    setToast({ show: true, message });
+    setTimeout(() => setToast({ show: false, message: '' }), 2400);
+  }, []);
+
+  const handleCopy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(output);
+      showToast('Đã copy vào Clipboard!');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = output; document.body.appendChild(ta);
+      ta.select(); document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('Đã copy vào Clipboard!');
+    }
+  }, [output, showToast]);
+
+  const handleDownload = useCallback(() => {
+    const ext = format === 'markdown' ? 'md' : 'json';
+    const mime = format === 'markdown' ? 'text/markdown' : 'application/json';
+    const blob = new Blob([output], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `converted.${ext}`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Đã tải xuống file converted.${ext}`);
+  }, [output, format, showToast]);
+
+  const handlePaste = async () => {
+    try { const text = await navigator.clipboard.readText(); setInput(text); showToast('Đã dán từ Clipboard'); } 
+    catch { showToast('Lỗi truy cập Clipboard'); }
+  };
+
+  const inputStats = useMemo(() => ({ lines: input.split('\n').length, bytes: new Blob([input]).size }), [input]);
+  const outputStats = useMemo(() => ({ lines: output.split('\n').length, bytes: new Blob([output]).size }), [output]);
+
+  return (
+    <div className="h-full w-full p-4 md:p-6 flex flex-col">
+      
+      {/* HEADER BAR */}
+      <div className="flex-none flex items-center justify-between mb-4 bg-white px-5 py-3 rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-6">
+          <h1 className="font-bold text-slate-800 text-lg tracking-tight">HTML<span className="text-blue-600">.transform</span></h1>
+          <div className="flex bg-slate-100 p-1 rounded-md">
+            <button 
+              className={`px-4 py-1.5 text-sm font-medium rounded transition-all ${format === 'markdown' ? 'bg-white shadow text-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
+              onClick={() => setFormat('markdown')}
+            >
+              Markdown
+            </button>
+            <button 
+              className={`px-4 py-1.5 text-sm font-medium rounded transition-all ${format === 'json' ? 'bg-white shadow text-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
+              onClick={() => setFormat('json')}
+            >
+              JSON
+            </button>
+          </div>
+        </div>
+        
+        <div className="flex gap-3">
+          <button className="flex items-center gap-2 px-4 py-1.5 text-sm font-medium bg-white border border-slate-200 text-slate-700 rounded-md hover:bg-slate-50 transition-colors" onClick={handleCopy}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            Copy
+          </button>
+          <button className="flex items-center gap-2 px-4 py-1.5 text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors shadow-sm" onClick={handleDownload}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            Download
+          </button>
+        </div>
+      </div>
+
+      {/* EDITOR GRID (Cố định chiều cao, chỉ cuộn ở trong vùng văn bản) */}
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-4 md:gap-6 w-full">
+        
+        {/* INPUT PANEL */}
+        <div className="flex-1 flex flex-col min-h-0 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden md:w-1/2">
+          <div className="flex-none flex justify-between items-center px-4 py-2.5 border-b border-slate-200 bg-slate-50">
+            <span className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-blue-500"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+              Input HTML
+            </span>
+            <div className="flex gap-3">
+              <button className="text-[13px] font-medium text-slate-500 hover:text-blue-600 transition-colors" onClick={handlePaste}>Paste</button>
+              <button className="text-[13px] font-medium text-slate-500 hover:text-blue-600 transition-colors" onClick={() => { setInput(SAMPLE_HTML); showToast('Đã tải mẫu'); }}>Sample</button>
+              <button className="text-[13px] font-medium text-slate-500 hover:text-red-500 transition-colors" onClick={() => { setInput(''); showToast('Đã xóa dữ liệu'); }}>Clear</button>
+            </div>
+          </div>
+          
+          {/* Textarea Area - Tự động cuộn khi văn bản dài */}
+          <textarea 
+            className="flex-1 w-full p-4 resize-none outline-none font-mono text-[13px] leading-relaxed text-slate-800 placeholder-slate-400 overflow-auto"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Dán mã HTML của bạn vào đây..."
+            spellCheck={false}
+          />
+          
+          <div className="flex-none px-4 py-2 border-t border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-500 flex justify-between">
+            <span>{inputStats.lines} lines · {inputStats.bytes.toLocaleString()} bytes</span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span> Auto-sync
+            </span>
+          </div>
+        </div>
+
+        {/* OUTPUT PANEL */}
+        <div className="flex-1 flex flex-col min-h-0 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden md:w-1/2">
+          <div className="flex-none px-4 py-2.5 border-b border-slate-200 bg-slate-50">
+            <span className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-blue-500"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+              Result ({format})
+            </span>
+          </div>
+
+          {/* Scrollable Output View */}
+          <div className="flex-1 overflow-auto bg-[#fafafa] py-3">
+            {output ? (
+              <pre className="code-output m-0 p-0 font-mono text-[13px] leading-relaxed">
+                {output.split('\n').map((line, i) => (
+                  <div key={i} dangerouslySetInnerHTML={{ __html: (format === 'markdown' ? highlightMarkdown(line) : highlightJSON(line)) || '&nbsp;' }} />
+                ))}
+              </pre>
+            ) : (
+              <div className="h-full flex items-center justify-center text-slate-400 text-sm font-medium">Trống</div>
+            )}
+          </div>
+
+          <div className="flex-none px-4 py-2 border-t border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-500">
+            {outputStats.lines} lines · {outputStats.bytes.toLocaleString()} bytes
+          </div>
+        </div>
+      </div>
+
+      <Toast show={toast.show} message={toast.message} />
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('app')).render(<App />);
+</script>
+
+</body>
+</html>
